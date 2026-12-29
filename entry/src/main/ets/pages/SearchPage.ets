@@ -14,6 +14,37 @@ class content{
   text:string = ''
 }
 
+class SearchHistorySource implements IDataSource {
+  private items: content[] = []
+  private listeners: DataChangeListener[] = []
+
+  totalCount(): number {
+    return this.items.length
+  }
+
+  getData(index: number): content {
+    return this.items[index]
+  }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (this.listeners.indexOf(listener) < 0) {
+      this.listeners.push(listener)
+    }
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const index: number = this.listeners.indexOf(listener)
+    if (index >= 0) {
+      this.listeners.splice(index, 1)
+    }
+  }
+
+  replace(items: content[]): void {
+    this.items = items
+    this.listeners.forEach((listener: DataChangeListener) => listener.onDataReloaded())
+  }
+}
+
 interface NoteItem extends ValuesBucket {
   id: number | null // 新增时设置 id 为空值 null，用于自增 id
   userid: string
@@ -44,7 +75,8 @@ export struct SearchPage {
   @StorageLink('user') user: User = EmptyUser
   @State isRefreshing: boolean = false
 
-  @State arr: Array<content> = [];
+  @State hasHistory: boolean = false
+  private historySource: SearchHistorySource = new SearchHistorySource()
   @State List: Music[] = []
   @StorageProp('currentMusic') currentMusic: Music = EmptyMusic
   @StorageProp('currentState') currentState: PlayState = PlayState.PAUSE
@@ -85,8 +117,14 @@ export struct SearchPage {
     this.historychange()
   }
 
+  private setHistory(items: content[]): void {
+    this.historySource.replace(items)
+    this.hasHistory = items.length > 0
+  }
+
   async historychange(){
-    this.arr = []
+    this.setHistory([])
+    const items: content[] = []
     const store = await this.getStoreInstance()
     const predicates = new relationalStore.RdbPredicates(this.tableName)
     predicates.orderByDesc('id')
@@ -97,9 +135,10 @@ export struct SearchPage {
         t.id = resultSet.getLong(resultSet.getColumnIndex('id'))
         t.userid = resultSet.getString(resultSet.getColumnIndex('userid'))
         t.text = resultSet.getString(resultSet.getColumnIndex('text'));
-        this.arr.push(t)
+        items.push(t)
       }
     }
+    this.setHistory(items)
   }
 
 
@@ -110,7 +149,7 @@ export struct SearchPage {
 
   async fetchRecommendedContent() {
     this.search == 1
-    this.arr = []
+    this.setHistory([])
     searchMusic(this.name).then((res:AxiosResponse) => {
       if (res.data.code === '200') {
         const allMusic: Array<Music> = res.data.result;
@@ -190,9 +229,9 @@ export struct SearchPage {
 
 
       if(this.List.length < 1){
-        if(this.search == 0 && this.arr.length>0){
+        if(this.search == 0 && this.hasHistory){
           List() {
-          ForEach(this.arr, (item: content ) => {
+          LazyForEach(this.historySource, (item: content) => {
             ListItem() {
               Column(){
                 Text(item.text.toString())
@@ -209,7 +248,7 @@ export struct SearchPage {
             .borderRadius(10)
             .backgroundColor("#FFFFFFFF")
             .swipeAction({ end: this.deleteHistory(item.id)})
-          })
+          }, (item: content): string => item.id.toString())
         }
         .width('100%')
         .height('100%')
